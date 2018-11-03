@@ -48,7 +48,7 @@ class OpenID_Connect_Generic_Client_Wrapper {
 		// integrated logout
 		if ( $settings->endpoint_end_session ) {
 			add_filter( 'allowed_redirect_hosts', array( $client_wrapper, 'update_allowed_redirect_hosts' ), 99, 1 );
-			add_filter( 'logout_redirect', array( $client_wrapper, 'get_end_session_logout_redirect_url' ), 99, 1 );
+			add_filter( 'logout_redirect', array( $client_wrapper, 'get_end_session_logout_redirect_url' ), 99, 3 );
 		}
 
 		// alter the requests according to settings
@@ -211,7 +211,7 @@ class OpenID_Connect_Generic_Client_Wrapper {
 	 *
 	 * @return string
 	 */
-	function get_end_session_logout_redirect_url( $redirect_url ) {
+	function get_end_session_logout_redirect_url( $redirect_url, $requested_redirect_to, $user ) {
 		$url = $this->settings->endpoint_end_session;
 		$query = parse_url( $url, PHP_URL_QUERY );
 		$url .= $query ? '&' : '?';
@@ -221,16 +221,30 @@ class OpenID_Connect_Generic_Client_Wrapper {
 			$redirect_url = '';
 		}
 
-		// convert to absolute url if needed
-		if ( ! parse_url( $redirect_url, PHP_URL_HOST ) ) {
-			$redirect_url = home_url( $redirect_url );
+		$token_response = $user->get('openid-connect-generic-last-token-response');
+		if (! $token_response ) {
+			// happens if non-openid login was used
+			return $redirect_url;
+		}
+		else if ( ! parse_url( $redirect_url, PHP_URL_HOST ) ) {
+			// convert to absolute url if needed. site_url() to be friendly with non-standard (Bedrock) layout
+			$redirect_url = site_url( $redirect_url );
 		}
 
-		$user_id = wp_get_current_user()->ID;
-		$token_response = get_user_meta( $user_id, 'openid-connect-generic-last-token-response', true );
-		$id_token_hint = $token_response['id_token'];
-		$url .= 'id_token_hint='.$id_token_hint.'&post_logout_redirect_uri=' . urlencode( $redirect_url );
-		return $url;
+		$claim = $user->get( 'openid-connect-generic-last-id-token-claim' );
+
+		if ( isset( $claim['iss'] ) && $claim['iss'] == 'https://accounts.google.com' ) {
+			/* Google revoke endpoint
+			   1. expects the *access_token* to be passed as "token"
+			   2. does not support redirection (post_logout_redirect_uri)
+			   So just redirect to regular WP logout URL.
+			   (we would *not* disconnect the user from any Google service even if he was
+			   initially disconnected to them) */
+			return $redirect_url;
+		}
+		else {
+			return $url . sprintf( 'id_token_hint=%s&post_logout_redirect_uri=%s', $token_response['id_token'], urlencode( $redirect_url ) );
+		}
 	}
 
 	/**
@@ -316,8 +330,12 @@ class OpenID_Connect_Generic_Client_Wrapper {
 			$this->error_redirect( $valid );
 		}
 		
-		// exchange the token_response for a user_claim
-		$user_claim = $client->get_user_claim( $token_response );
+		// if userinfo endpoint is set, exchange the token_response for a user_claim
+		if ( !empty( $this->settings->endpoint_userinfo ) && isset( $token_response['access_token'] )) {
+			$user_claim = $client->get_user_claim( $token_response );
+		} else {
+			$user_claim = $id_token_claim;
+		}
 		
 		if ( is_wp_error( $user_claim ) ){
 			$this->error_redirect( $user_claim );
@@ -365,7 +383,7 @@ class OpenID_Connect_Generic_Client_Wrapper {
 		$this->logger->log( "Successful login for: {$user->user_login} ({$user->ID})", 'login-success' );
 
 		// redirect back to the origin page if enabled
-		$redirect_url = esc_url( $_COOKIE[ $this->cookie_redirect_key ] );
+		$redirect_url = isset( $_COOKIE[ $this->cookie_redirect_key ] ) ? esc_url( $_COOKIE[ $this->cookie_redirect_key ] ) : FALSE;
 
 		if( $this->settings->redirect_user_back && !empty( $redirect_url ) ) {
 			do_action( 'openid-connect-generic-redirect-user-back', $redirect_url, $user );
@@ -503,7 +521,7 @@ class OpenID_Connect_Generic_Client_Wrapper {
 		}
 
 		// normalize the data a bit
-		$desired_username = strtolower( preg_replace( '/[^a-zA-Z\_0-9]/', '', $desired_username ) );
+		$desired_username = strtolower( preg_replace( '/[^a-zA-Z\_0-9]/', '', iconv( 'UTF-8', 'ASCII//TRANSLIT',  $desired_username ) ) );
 
 		// copy the username for incrementing
 		$username = $desired_username;
@@ -641,7 +659,7 @@ class OpenID_Connect_Generic_Client_Wrapper {
 		}
 
 		// attempt another request for userinfo if some values are missing
-		if ( $values_missing && isset( $token_response['access_token'] ) ) {
+		if ( $values_missing && isset( $token_response['access_token'] ) && !empty( $this->settings->endpoint_userinfo) ) {
 			$user_claim_result = $this->client->request_userinfo( $token_response['access_token'] );
 
 			// make sure we didn't get an error
@@ -699,19 +717,21 @@ class OpenID_Connect_Generic_Client_Wrapper {
 		if ( ! $create_user ) {
 			return new WP_Error( 'cannot-authorize', __( 'Can not authorize.' ), $create_user );
 		}
+		
+		$user_claim = apply_filters( 'openid-connect-generic-alter-user-claim', $user_claim );
+		$user_data = array(
+			'user_login' => $username,
+			'user_pass' => wp_generate_password( 32, TRUE, TRUE ),
+			'user_email' => $email,
+			'display_name' => $displayname,
+			'nickname' => $nickname,
+			'first_name' => isset( $user_claim[ 'given_name' ] ) ? $user_claim[ 'given_name' ]: '',
+			'last_name' => isset( $user_claim[ 'family_name' ] ) ? $user_claim[ 'family_name' ]: '',
+		);
+		$user_data = apply_filters( 'openid-connect-generic-alter-user-data', $user_data, $user_claim );
 
 		// create the new user
-		$uid = wp_insert_user(
-			array(
-				'user_login' => $username,
-				'user_pass' => wp_generate_password( 32, TRUE, TRUE ),
-				'user_email' => $email,
-				'display_name' => $displayname,
-				'nickname' => $nickname,
-				'first_name' => isset( $user_claim[ 'given_name' ] ) ? $user_claim[ 'given_name' ]: '',
-				'last_name' => isset( $user_claim[ 'family_name' ] ) ? $user_claim[ 'family_name' ]: '',
-			)
-		);
+		$uid = wp_insert_user( $user_data );
 
 		// make sure we didn't fail in creating the user
 		if ( is_wp_error( $uid ) ) {

@@ -3,7 +3,7 @@ Contributors: daggerhart
 Donate link: http://www.daggerhart.com/
 Tags: security, login, oauth2, openidconnect, apps, authentication, autologin, sso 
 Requires at least: 4
-Tested up to: 4.9.1
+Tested up to: 4.9.8
 Stable tag: trunk
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -38,6 +38,17 @@ Replace `example.com` with your domain name and path to WordPress.
 
 
 == Changelog ==
+
+= 3.4.1 =
+
+* Minor documentation update and additional error checking.
+
+= 3.4.0 =
+
+* Feature: @drzraf - New filter hook: ability to filter claim and derived user data before user creation.
+* Feature: @anttileppa - State time limit can now be changed on the settings page.
+* Fix: @drzraf - Fix PHP notice when using traditional login, $token_response may be empty.
+* Fix: @drzraf - Fixed a notice when cookie does not contain expected redirect_url
 
 = 3.3.1 =
 

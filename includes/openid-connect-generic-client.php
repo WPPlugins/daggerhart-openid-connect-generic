@@ -25,8 +25,9 @@ class OpenID_Connect_Generic_Client {
 	 * @param $endpoint_userinfo
 	 * @param $endpoint_token
 	 * @param $redirect_uri
+	 * @param $state_time_limit time states are valid in seconds
 	 */
-	function __construct( $client_id, $client_secret, $scope, $endpoint_login, $endpoint_userinfo, $endpoint_token, $redirect_uri ){
+	function __construct( $client_id, $client_secret, $scope, $endpoint_login, $endpoint_userinfo, $endpoint_token, $redirect_uri, $state_time_limit){
 		$this->client_id = $client_id;
 		$this->client_secret = $client_secret;
 		$this->scope = $scope;
@@ -34,6 +35,7 @@ class OpenID_Connect_Generic_Client {
 		$this->endpoint_userinfo = $endpoint_userinfo;
 		$this->endpoint_token = $endpoint_token;
 		$this->redirect_uri = $redirect_uri;
+		$this->state_time_limit = $state_time_limit;
 	}
 
 	/**
@@ -282,9 +284,9 @@ class OpenID_Connect_Generic_Client {
 	 * @return bool|\WP_Error
 	 */
 	function validate_token_response( $token_response ){
-		// we need to ensure 3 specific items exist with the token response in order
-		// to proceed with confidence:  id_token, access_token, and token_type == 'Bearer'
-		if ( ! isset( $token_response['id_token'] ) || ! isset( $token_response['access_token'] ) ||
+		// we need to ensure 2 specific items exist with the token response in order
+		// to proceed with confidence:  id_token and token_type == 'Bearer'
+		if ( ! isset( $token_response['id_token'] ) || 
 		     ! isset( $token_response['token_type'] ) || strcasecmp( $token_response['token_type'], 'Bearer' )
 		) {
 			return new WP_Error( 'invalid-token-response', 'Invalid token response', $token_response );
@@ -374,7 +376,16 @@ class OpenID_Connect_Generic_Client {
 		if ( ! is_array( $user_claim ) ){
 			return new WP_Error( 'invalid-user-claim', __( 'Invalid user claim' ), $user_claim );
 		}
-		
+
+		// allow for errors from the IDP
+		if ( isset( $user_claim['error'] ) ) {
+			$message = __( 'Error from the IDP' );
+			if ( !empty( $user_claim['error_description'] ) ) {
+				$message = $user_claim['error_description'];
+			}
+			return new WP_Error( 'invalid-user-claim-' . $user_claim['error'], $message, $user_claim );
+		}
+
 		// make sure the id_token sub === user_claim sub, according to spec
 		if ( $id_token_claim['sub' ] !== $user_claim['sub'] ) {
 			return new WP_Error( 'incorrect-user-claim', __( 'Incorrect user claim' ), func_get_args() );
