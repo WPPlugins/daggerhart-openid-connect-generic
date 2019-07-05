@@ -39,10 +39,13 @@ class OpenID_Connect_Generic_Login_Form {
 	 */
 	function handle_redirect_login_type_auto()
 	{
-		if ( $GLOBALS['pagenow'] == 'wp-login.php' && $this->settings->login_type == 'auto'
-			&& ( ! isset( $_GET[ 'action' ] ) || $_GET[ 'action' ] !== 'logout' ) )
+		if ( $GLOBALS['pagenow'] == 'wp-login.php'
+			&& ( $this->settings->login_type == 'auto' || ! empty( $_GET['force_redirect'] ) )
+			&& ( ! isset( $_GET[ 'action' ] ) || $_GET[ 'action' ] !== 'logout' )
+			&& ! isset( $_POST['wp-submit'] ) )
 		{
 			if (  ! isset( $_GET['login-error'] ) ) {
+			    $this->handle_redirect_cookie();
 				wp_redirect( $this->client_wrapper->get_authentication_url() );
 				exit;
 			}
@@ -67,7 +70,7 @@ class OpenID_Connect_Generic_Login_Form {
 			$redirect_expiry = current_time('timestamp') + DAY_IN_SECONDS;
 
 			// default redirect to the homepage
-			$redirect_url = home_url( esc_url( add_query_arg( NULL, NULL ) ) );
+			$redirect_url = home_url( esc_url( add_query_arg( null, null ) ) );
 
 			if ( $GLOBALS['pagenow'] == 'wp-login.php' ) {
 				// if using the login form, default redirect to the admin dashboard
@@ -77,6 +80,8 @@ class OpenID_Connect_Generic_Login_Form {
 					$redirect_url = esc_url( $_REQUEST[ 'redirect_to' ] );
 				}
 			}
+
+			$redirect_url = apply_filters( 'openid-connect-generic-cookie-redirect-url', $redirect_url );
 
 			setcookie( $this->client_wrapper->cookie_redirect_key, $redirect_url, $redirect_expiry, COOKIEPATH, COOKIE_DOMAIN, is_ssl() );
 		}

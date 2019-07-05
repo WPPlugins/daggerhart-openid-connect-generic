@@ -44,8 +44,13 @@ class OpenID_Connect_Generic_Client {
 	 * @return string
 	 */
 	function make_authentication_url() {
-		$url = sprintf( '%1$s?response_type=code&scope=%2$s&client_id=%3$s&state=%4$s&redirect_uri=%5$s',
+		$separator = '?';
+		if ( stripos( $this->endpoint_login, '?' ) !== FALSE ) {
+			$separator = '&';
+		}
+		$url = sprintf( '%1$s%2$sresponse_type=code&scope=%3$s&client_id=%4$s&state=%5$s&redirect_uri=%6$s',
 			$this->endpoint_login,
+			$separator,
 			urlencode( $this->scope ),
 			urlencode( $this->client_id ),
 			$this->new_state(),
@@ -172,7 +177,7 @@ class OpenID_Connect_Generic_Client {
 		}
 
 		// extract token response from token
-		$token_response = json_decode( $token_result['body'], TRUE );
+		$token_response = json_decode( $token_result['body'], true );
 
 		if ( isset( $token_response[ 'error' ] ) ) {
 			$error = $token_response[ 'error' ];
@@ -254,7 +259,7 @@ class OpenID_Connect_Generic_Client {
 	 */
 	function check_state( $state ) {
 		$states = get_option( 'openid-connect-generic-valid-states', array() );
-		$valid  = FALSE;
+		$valid  = false;
 
 		// remove any expired states
 		foreach ( $states as $code => $timestamp ) {
@@ -267,7 +272,7 @@ class OpenID_Connect_Generic_Client {
 		if ( isset( $states[ $state ] ) ) {
 			// state is valid, remove it
 			unset( $states[ $state ] );
-			$valid = TRUE;
+			$valid = true;
 		}
 
 		// save our altered states
@@ -316,7 +321,16 @@ class OpenID_Connect_Generic_Client {
 		}
 
 		// Extract the id_token's claims from the token
-		$id_token_claim = json_decode( base64_decode( $tmp[1] ), TRUE );
+		$id_token_claim = json_decode(
+			base64_decode(
+				str_replace( // because token is encoded in base64 URL (and not just base64)
+					array('-', '_'),
+					array('+', '/'),
+					$tmp[1]
+				)
+			)
+			, true
+		);
 		
 		return $id_token_claim;
 	}
@@ -357,7 +371,7 @@ class OpenID_Connect_Generic_Client {
 			return new WP_Error( 'bad-claim', __( 'Bad user claim' ), $user_claim_result );
 		}
 
-		$user_claim = json_decode( $user_claim_result['body'], TRUE );
+		$user_claim = json_decode( $user_claim_result['body'], true );
 
 		return $user_claim;
 	}
@@ -392,7 +406,7 @@ class OpenID_Connect_Generic_Client {
 		}
 
 		// allow for other plugins to alter the login success
-		$login_user = apply_filters( 'openid-connect-generic-user-login-test', TRUE, $user_claim );
+		$login_user = apply_filters( 'openid-connect-generic-user-login-test', true, $user_claim );
 		
 		if ( ! $login_user ) {
 			return new WP_Error( 'unauthorized', __( 'Unauthorized access' ), $login_user );
